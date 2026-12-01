@@ -1,0 +1,317 @@
+#!/usr/bin/env node
+/**
+ * TikTok Shop 本地控制台（8787）：
+ *   1. 接收 OAuth 回调（/callback）→ 换令牌 → 存 SQLite
+ *   2. 接收 Webhook 推送（/webhook）→ 验签 → 落库（3 秒内返回 200）
+ *   3. 轮询客服会话/消息（/api/poll，定时任务）
+ *   4. 一个总览页（/）：店铺、令牌状态、最近消息、webhook 日志
+ *
+ * 用法：
+ *   node tools/shop-server.mjs                       # 默认 8787
+ *   node tools/shop-server.mjs --port 8787 --poll 60  # 每 60 秒轮询一次
+ *
+ * 环境变量：TIKTOK_SHOP_APP_KEY / _APP_SECRET / _SERVICE_ID / _REDIRECT_URI / _DATA_DIR / _PROXY
+ */
+import http from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { openStore } from '../lib/shop-store.js'
+import { createShopService } from '../lib/shop-multi.js'
+import { pollShop } from '../lib/shop-cs.js'
+
+const argv = process.argv.slice(2)
+const flag = (name, fallback = '') => {
+  const index = argv.indexOf(`--${name}`)
+  return index >= 0 && argv[index + 1] && !argv[index + 1].startsWith('--') ? argv[index + 1] : fallback
+}
+
+const PORT = Number(flag('port', process.env.TIKTOK_SHOP_SERVER_PORT || '8787'))
+const POLL_SECONDS = Number(flag('poll', process.env.TIKTOK_SHOP_POLL_SECONDS || '0'))
+const dataDir = process.env.TIKTOK_SHOP_DATA_DIR
+  || path.join(process.env.USERPROFILE || process.env.HOME || '.', '.dsh', 'plugin-data', 'tiktok-shop')
+
+const config = {
+  appKey: process.env.TIKTOK_SHOP_APP_KEY || '',
+  appSecret: process.env.TIKTOK_SHOP_APP_SECRET || '',
+  serviceId: process.env.TIKTOK_SHOP_SERVICE_ID || '',
+  redirectUri: process.env.TIKTOK_SHOP_REDIRECT_URI || `http://127.0.0.1:${PORT}/callback`,
+  proxySetting: process.env.TIKTOK_SHOP_PROXY || 'auto',
+}
+
+const log = (message) => console.log(`[shop] ${new Date().toLocaleTimeString('zh-CN')} ${message}`)
+const store = openStore(dataDir)
+const service = createShopService({ config, store, log })
+
+const readBody = (request) => new Promise((resolve, reject) => {
+  const chunks = []
+  let size = 0
+  request.on('data', (chunk) => {
+    size += chunk.length
+    if (size > 5 * 1024 * 1024) { reject(new Error('请求体过大')); request.destroy(); return }
+    chunks.push(chunk)
+  })
+  request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+  request.on('error', reject)
+})
+
+const json = (response, status, payload) => {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+  response.end(JSON.stringify(payload))
+}
+
+const html = (response, status, body) => {
+  response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' })
+  response.end(body)
+}
+
+const page = (title, body) => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>${title}</title>
+<style>
+:root{--bg:#0b0d12;--panel:#141824;--line:#242a3a;--ink:#e8ecf6;--muted:#8f97a8;--accent:#4f7cff;--ok:#39c07a;--bad:#e04a4a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.6 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:18px}
+h1{font-size:18px;margin:0 0 4px}h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.kv{display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px}
+.kv b{color:var(--ink)}.muted{color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:11.5px}
+.tag{display:inline-block;padding:1px 7px;border-radius:6px;font-size:11px;border:1px solid var(--line)}
+.tag.ok{color:var(--ok);border-color:rgba(57,192,122,.4)}.tag.bad{color:var(--bad);border-color:rgba(224,74,74,.4)}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;font-size:12.5px;cursor:pointer}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
+input{background:#0f131c;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:6px 8px;font-size:12.5px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--muted)}
+a{color:var(--accent)}
+</style></head><body><div class="wrap">${body}</div></body></html>`
+
+async function dashboard() {
+  const status = service.status()
+  const messages = store.listMessages({ limit: 30 })
+  const webhooks = store.listWebhookLogs(10)
+  const shops = status.shops
+  const configured = status.configured
+  return page('TikTok Shop 控制台', `
+<h1>TikTok Shop 控制台</h1>
+<div class="muted">数据目录：<span class="mono">${dataDir}</span></div>
+
+<div class="card">
+  <h2>应用配置</h2>
+  <div class="kv">
+    <span>App Key：<b>${configured ? status.appKey : '<span class="tag bad">未配置</span>'}</b></span>
+    <span>Service ID：<b>${status.serviceId || '<span class="muted">未填</span>'}</b></span>
+    <span>回调地址：<b class="mono">${status.redirectUri || '-'}</b></span>
+    <span>端口：<b>${PORT}</b></span>
+  </div>
+  ${configured ? '' : '<div class="muted" style="margin-top:8px">设置环境变量 <span class="mono">TIKTOK_SHOP_APP_KEY / TIKTOK_SHOP_APP_SECRET</span> 后重启本服务</div>'}
+</div>
+
+<div class="card">
+  <h2>店铺（${shops.length}）</h2>
+  <div class="row" style="margin-bottom:10px">
+    <button id="btnAuth">生成授权链接</button>
+    <button class="ghost" id="btnPoll">立即轮询一次</button>
+    <button class="ghost" id="btnSeed">插入模拟数据</button>
+    <span class="muted" id="hint"></span>
+  </div>
+  ${shops.length ? `<table><thead><tr><th>店铺</th><th>shop_cipher</th><th>状态</th><th>令牌到期</th><th>最近轮询</th></tr></thead><tbody>
+  ${shops.map((shop) => `<tr>
+    <td>${shop.sellerName || '-'}<div class="mono">${shop.shopId || ''}</div></td>
+    <td class="mono">${(shop.shopCipher || '').slice(0, 18)}…</td>
+    <td><span class="tag ok">已授权</span>${shop.lastError ? `<div class="mono" style="color:var(--bad)">${shop.lastError}</div>` : ''}</td>
+    <td class="mono">${shop.accessExpireAt ? new Date(shop.accessExpireAt).toLocaleString('zh-CN') : '-'}</td>
+    <td class="mono">${shop.lastPollAt ? new Date(shop.lastPollAt).toLocaleString('zh-CN') : '-'}</td>
+  </tr>`).join('')}</tbody></table>` : '<div class="muted">还没有授权店铺</div>'}
+</div>
+
+<div class="card">
+  <h2>最近消息（${messages.length}）</h2>
+  ${messages.length ? `<table><thead><tr><th>时间</th><th>方向</th><th>会话</th><th>内容</th></tr></thead><tbody>
+  ${messages.map((message) => `<tr>
+    <td class="mono">${new Date(message.createTime).toLocaleString('zh-CN')}</td>
+    <td>${message.direction === 'out' ? '回复' : '买家'}</td>
+    <td class="mono">${(message.conversationId || '').slice(-10)}</td>
+    <td>${escapeHtml((message.content || '').slice(0, 120))}</td>
+  </tr>`).join('')}</tbody></table>` : '<div class="muted">还没有消息（授权后点「立即轮询一次」）</div>'}
+</div>
+
+<div class="card">
+  <h2>Webhook 日志（最近 ${webhooks.length} 条）</h2>
+  ${webhooks.length ? `<table><thead><tr><th>时间</th><th>事件</th><th>验签</th><th>摘要</th></tr></thead><tbody>
+  ${webhooks.map((row) => `<tr>
+    <td class="mono">${new Date(row.received_at).toLocaleString('zh-CN')}</td>
+    <td>${escapeHtml(row.event_type || '-')}</td>
+    <td>${row.verified ? '<span class="tag ok">通过</span>' : '<span class="tag bad">失败</span>'}</td>
+    <td class="mono">${escapeHtml(String(row.payload || '').slice(0, 100))}</td>
+  </tr>`).join('')}</tbody></table>` : '<div class="muted">还没有收到推送；本地调试可填 webhook 地址 http://127.0.0.1:' + PORT + '/webhook</div>'}
+</div>
+
+<script>
+const hint = document.getElementById('hint');
+const call = async (url, options) => {
+  const response = await fetch(url, options);
+  return response.json();
+};
+document.getElementById('btnAuth')?.addEventListener('click', async () => {
+  const data = await call('/api/authorize');
+  if (data.url) { window.open(data.url, '_blank'); hint.textContent = '已打开授权页，完成后回到本页刷新'; }
+  else hint.textContent = data.error || '生成失败';
+});
+document.getElementById('btnPoll')?.addEventListener('click', async () => {
+  hint.textContent = '轮询中…';
+  const data = await call('/api/poll', { method: 'POST' });
+  hint.textContent = data.ok ? \`轮询完成：新增 \${data.saved} 条消息\` : ('失败：' + (data.error || ''));
+  setTimeout(() => location.reload(), 900);
+});
+document.getElementById('btnSeed')?.addEventListener('click', async () => {
+  const data = await call('/mock/seed', { method: 'POST' });
+  hint.textContent = data.ok ? '已插入模拟数据' : ('失败：' + (data.error || ''));
+  setTimeout(() => location.reload(), 700);
+});
+</script>`)
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
+}
+
+const server = http.createServer(async (request, response) => {
+  const url = new URL(request.url || '/', `http://127.0.0.1:${PORT}`)
+  try {
+    if (url.pathname === '/' && request.method === 'GET') return html(response, 200, await dashboard())
+
+    if (url.pathname === '/api/status') return json(response, 200, { ok: true, port: PORT, config: { ...service.status(), appSecret: undefined }, dataDir })
+
+    if (url.pathname === '/api/authorize') {
+      try {
+        const { url: authorizeUrl, state } = service.authorizeUrl()
+        log(`授权链接已生成（state=${state}）`)
+        return json(response, 200, { ok: true, url: authorizeUrl })
+      } catch (error) {
+        return json(response, 400, { ok: false, error: error.message })
+      }
+    }
+
+    if (url.pathname === '/callback') {
+      const code = url.searchParams.get('code') || ''
+      const shopId = url.searchParams.get('shop_id') || ''
+      if (!code) return html(response, 400, page('授权失败', '<div class="card"><h1>授权失败</h1><div class="muted">回调里没有 code 参数</div></div>'))
+      try {
+        const shop = await service.exchangeCode(code)
+        log(`授权成功：${shop.sellerName || shop.shopCipher}`)
+        return html(response, 200, page('授权成功', `<div class="card"><h1>授权成功 ✅</h1>
+          <div class="kv"><span>店铺：<b>${escapeHtml(shop.sellerName || '-')}</b></span>
+          <span>shop_id：<b class="mono">${escapeHtml(shop.shopId || shopId)}</b></span>
+          <span>令牌到期：<b>${shop.accessExpireAt ? new Date(shop.accessExpireAt).toLocaleString('zh-CN') : '-'}</b></span></div>
+          <p><a href="/">返回控制台</a></p></div>`))
+      } catch (error) {
+        log(`授权失败：${error.message}`)
+        return html(response, 500, page('授权失败', `<div class="card"><h1>授权失败</h1><div class="muted">${escapeHtml(error.message)}</div></div>`))
+      }
+    }
+
+    if (url.pathname === '/webhook' && request.method === 'POST') {
+      const rawBody = await readBody(request)
+      const header = request.headers.authorization || request.headers['x-tts-signature'] || ''
+      const verified = service.verifyWebhookSignature({ appKey: config.appKey, appSecret: config.appSecret, rawBody, header })
+      let eventType = ''
+      let shopId = ''
+      try {
+        const parsed = JSON.parse(rawBody)
+        eventType = parsed.type || parsed.event_type || parsed.event || ''
+        shopId = String(parsed.shop_id || parsed.data?.shop_id || '')
+      } catch { /* 原样记录 */ }
+      store.logWebhook({ eventType, shopId, verified, payload: rawBody })
+      // 官方要求 3 秒内返回 200（或 401）且 body 为空；真正处理放后台
+      response.writeHead(verified ? 200 : 401)
+      response.end()
+      if (verified) log(`收到 webhook: ${eventType || '(未知事件)'}`)
+      else log('收到 webhook 但验签失败，已记录')
+      return
+    }
+
+    if (url.pathname === '/api/poll' && request.method === 'POST') {
+      const shops = store.listShops()
+      if (!shops.length) return json(response, 200, { ok: false, error: '还没有授权店铺' })
+      if (!config.appKey || !config.appSecret) return json(response, 200, { ok: false, error: '缺少 App Key / Secret' })
+      let saved = 0
+      const errors = []
+      for (const shop of shops) {
+        const result = await pollShop(service, store, shop, { log })
+        saved += result.saved
+        errors.push(...result.errors)
+      }
+      return json(response, 200, { ok: true, saved, errors: errors.slice(0, 5) })
+    }
+
+    if (url.pathname === '/mock/seed' && request.method === 'POST') {
+      const shop = store.upsertShop({
+        shopCipher: 'MOCK_SHOP_CIPHER_0001',
+        shopId: '7494178074073728795',
+        sellerName: 'SUPERLEX UK（模拟）',
+        region: 'GB',
+        accessToken: 'mock-token',
+        accessExpireAt: Date.now() + 3600_000,
+        refreshToken: 'mock-refresh',
+        authorizedAt: new Date().toISOString(),
+      })
+      const samples = [
+        ['买家', '请问这个刨丝器能洗吗？', 'in'],
+        ['买家', '我的订单 5771234567890 什么时候发货？', 'in'],
+        ['回复', '您好，可以整体水洗，刀片部分建议手洗～', 'out'],
+      ]
+      samples.forEach(([sender, content, direction], index) => {
+        store.saveMessage({
+          messageId: `mock-${Date.now()}-${index}`,
+          shopCipher: shop.shopCipher,
+          conversationId: 'conv-mock-1',
+          direction,
+          type: 'text',
+          content,
+          sender,
+          createTime: Date.now() - (samples.length - index) * 60_000,
+        })
+      })
+      log('已插入模拟数据（用于本地联调）')
+      return json(response, 200, { ok: true })
+    }
+
+    if (url.pathname === '/api/messages') {
+      return json(response, 200, { ok: true, messages: store.listMessages({ limit: Number(url.searchParams.get('limit')) || 50 }) })
+    }
+
+    if (url.pathname === '/api/webhook-logs') {
+      return json(response, 200, { ok: true, logs: store.listWebhookLogs(20) })
+    }
+
+    return json(response, 404, { ok: false, error: 'not found' })
+  } catch (error) {
+    log(`请求处理异常 ${url.pathname}: ${error.message}`)
+    return json(response, 500, { ok: false, error: error.message })
+  }
+})
+
+server.listen(PORT, '127.0.0.1', () => {
+  log(`控制台已启动：http://127.0.0.1:${PORT}/`)
+  log(`授权回调：http://127.0.0.1:${PORT}/callback`)
+  log(`Webhook ：http://127.0.0.1:${PORT}/webhook`)
+  if (!config.appKey || !config.appSecret) log('⚠ 未配置 TIKTOK_SHOP_APP_KEY / TIKTOK_SHOP_APP_SECRET，可先用「插入模拟数据」联调界面')
+  if (POLL_SECONDS > 0) {
+    setInterval(async () => {
+      const shops = store.listShops()
+      if (!shops.length || !config.appKey) return
+      for (const shop of shops) {
+        try { await pollShop(service, store, shop, { log }) } catch (error) { log(`定时轮询失败: ${error.message}`) }
+      }
+    }, Math.max(15, POLL_SECONDS) * 1000)
+    log(`定时轮询已开启：每 ${Math.max(15, POLL_SECONDS)} 秒`)
+  }
+})
+
+process.on('SIGINT', () => {
+  log('退出中…')
+  store.close()
+  server.close(() => process.exit(0))
+})

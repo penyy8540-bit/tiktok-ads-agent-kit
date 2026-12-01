@@ -116,3 +116,65 @@ node tools/ads-cli.mjs shop call --path /product/202309/products/search --method
 - app_secret、access_token、shop_cipher 都只存本地文件（0600），不写进日志、不出现在工具返回值
 - `lib/shop.js` 不引入任何第三方依赖，签名用 Node 内置 `crypto`
 - Shop API 请求走和广告 API 同一套代理配置（`TIKTOK_SHOP_PROXY` / `HTTPS_PROXY` / Windows 系统代理）
+
+---
+
+## 本地控制台（8787）
+
+一套跑在本机的 Shop 控制台，负责：OAuth 回调、令牌存储、Webhook 接收、客服消息轮询。
+
+### 启动
+
+```bash
+# 只起控制台（先在 Partner Center 拿到 App Key / App Secret）
+set TIKTOK_SHOP_APP_KEY=你的AppKey
+set TIKTOK_SHOP_APP_SECRET=你的AppSecret
+set TIKTOK_SHOP_SERVICE_ID=你的service_id      # 新版授权链接用
+set TIKTOK_SHOP_REDIRECT_URI=http://127.0.0.1:8787/callback
+node tools/shop-server.mjs --port 8787 --poll 60
+```
+
+打开 http://127.0.0.1:8787/ 就能看到总览页：应用配置、店铺令牌、最近消息、Webhook 日志。
+
+### 路由
+
+| 路由 | 作用 |
+|---|---|
+| `GET /` | 总览页 |
+| `GET /api/authorize` | 生成商家授权链接 |
+| `GET /callback?code=...` | OAuth 回调：换令牌并落库 |
+| `POST /webhook` | 接收 TikTok 推送：HMAC 验签 → 落库 → 3 秒内回 200 |
+| `POST /api/poll` | 立即轮询一次客服会话/消息 |
+| `GET /api/messages` | 最近消息（JSON） |
+| `GET /api/webhook-logs` | Webhook 原始日志（排错用） |
+| `POST /mock/seed` | 插入模拟数据（未配凭证时联调界面） |
+
+### 数据存在哪
+
+`%USERPROFILE%\.dsh\plugin-data\tiktok-shop\shop.db`（SQLite，可用 `TIKTOK_SHOP_DATA_DIR` 改）
+
+表结构：`shops` / `messages` / `replies` / `webhook_logs`。
+
+### 需要哪些 scope
+
+| 能力 | scope |
+|---|---|
+| 商品、库存、商品视频 | `product` |
+| 订单 | `order` |
+| 发货 | `fulfillment` |
+| 结算 | `finance` |
+| 客服消息 | `seller.customer_service` |
+
+> 客服消息（Customer Service API）路径目前按官方文档整理，**尚未用真实店铺验证**；
+> 第一次真实调用后如有差异，改 `lib/shop-cs.js` 里的 `CS_BASE` 或字段映射即可。
+
+### 公网 Webhook（可选）
+
+本地控制台只监听 127.0.0.1，TikTok 推不进来。需要实时推送时：
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8787
+# 拿到 https://xxx.trycloudflare.com 后，在 Partner Center 填 https://xxx.trycloudflare.com/webhook
+```
+
+不配 Webhook 也能用：靠 `/api/poll` 轮询（延迟 1 分钟左右）。
