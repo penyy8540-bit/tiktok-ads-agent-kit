@@ -23,6 +23,9 @@ import { renderCsWorkbench } from '../lib/shop-cs-page.js'
 import { matchKnowledge, listKnowledge } from '../lib/shop-knowledge.js'
 import { sendText, listMessages as listCsMessages } from '../lib/shop-cs.js'
 import { renderShopData } from '../lib/shop-data-page.js'
+import { renderVideoPage } from '../lib/shop-video-page.js'
+import { openVideoStore, zonedTimeToEpoch } from '../lib/video-tasks.js'
+import { runVideoTask } from '../lib/video-publish.js'
 
 const argv = process.argv.slice(2)
 const flag = (name, fallback = '') => {
@@ -67,6 +70,43 @@ const config = {
 
 const log = (message) => console.log(`[shop] ${new Date().toLocaleTimeString('zh-CN')} ${message}`)
 const store = openStore(dataDir)
+const videoStore = openVideoStore(dataDir)
+
+/** 执行一条任务（串行，失败记录原因） */
+async function executeVideoTask(task) {
+  const shop = store.listShops()[0]
+  if (!shop) { videoStore.markFailed(task.id, '还没有授权店铺'); return }
+  if (!config.appKey || !config.appSecret) { videoStore.markFailed(task.id, '缺少应用凭证'); return }
+  videoStore.markRunning(task.id)
+  try {
+    const result = await runVideoTask(service, shop, task, { log })
+    if (result.status === 'simulated') {
+      videoStore.markPublished(task.id, { videoId: '', fileId: result.fileId })
+      log(`[video] 任务 #${task.id} 演练完成（file_id=${result.fileId}）`)
+    } else {
+      videoStore.markPublished(task.id, { videoId: result.videoId, fileId: result.fileId })
+      log(`[video] 任务 #${task.id} 已发布（video_id=${result.videoId || '异步处理中'}）`)
+    }
+  } catch (error) {
+    videoStore.markFailed(task.id, error.message)
+    log(`[video] 任务 #${task.id} 失败：${error.message}`)
+  }
+}
+
+/** 每 30 秒检查到点任务（串行，一次只发一条，避免风控） */
+function startVideoScheduler(intervalSeconds = 30) {
+  setInterval(async () => {
+    try {
+      const task = videoStore.dueTask()
+      if (!task) return
+      log(`[video] 到点任务 #${task.id}：${task.title}`)
+      await executeVideoTask(task)
+    } catch (error) {
+      log(`[video] 调度异常：${error.message}`)
+    }
+  }, Math.max(10, intervalSeconds) * 1000)
+  log(`定时发布调度器已启动：每 ${Math.max(10, intervalSeconds)} 秒检查一次`)
+}
 const service = createShopService({ config, store, log })
 
 const readBody = (request) => new Promise((resolve, reject) => {
@@ -231,6 +271,57 @@ const server = http.createServer(async (request, response) => {
         payload.errors.push('还没有授权店铺')
       }
       return html(response, 200, renderShopData(payload))
+    }
+
+    if (url.pathname === '/video' && request.method === 'GET') {
+      const shop = store.listShops()[0] || {}
+      return html(response, 200, renderVideoPage({ tasks: videoStore.listTasks(50), shop, now: Date.now() }))
+    }
+
+    if (url.pathname === '/api/video/tasks' && request.method === 'GET') {
+      return json(response, 200, { ok: true, tasks: videoStore.listTasks(50) })
+    }
+
+    if (url.pathname === '/api/video/tasks' && request.method === 'POST') {
+      try {
+        const payload = JSON.parse((await readBody(request)) || '{}')
+        const scheduledAt = payload.scheduledAt
+          ? Number(payload.scheduledAt)
+          : zonedTimeToEpoch(payload.date, payload.time, payload.timezone || 'Europe/London')
+        const task = videoStore.createTask({
+          title: payload.title,
+          productId: payload.productId,
+          productTitle: payload.productTitle,
+          filePath: payload.filePath,
+          fileName: String(payload.filePath || '').split(/[\\/]/).pop(),
+          scheduledAt,
+          timezone: payload.timezone || 'Europe/London',
+          dryRun: Boolean(payload.dryRun),
+        })
+        log(`[video] 新任务 #${task.id} 计划 ${new Date(task.scheduledAt).toLocaleString('zh-CN')}`)
+        return json(response, 200, { ok: true, task })
+      } catch (error) {
+        return json(response, 200, { ok: false, error: error.message })
+      }
+    }
+
+    if (url.pathname.startsWith('/api/video/tasks/') && request.method === 'POST') {
+      const parts = url.pathname.split('/').filter(Boolean)
+      const id = Number(parts[3])
+      const action = parts[4]
+      const task = videoStore.getTask(id)
+      if (!task) return json(response, 200, { ok: false, error: '任务不存在' })
+      if (action === 'cancel') {
+        videoStore.cancelTask(id)
+        return json(response, 200, { ok: true })
+      }
+      if (action === 'run') {
+        videoStore.resetTask(id)
+        const fresh = videoStore.getTask(id)
+        await executeVideoTask(fresh)
+        return json(response, 200, { ok: true, task: videoStore.getTask(id) })
+      }
+      return json(response, 200, { ok: false, error: '未知操作' })
     }
 
     if (url.pathname === '/api/cs/conversations' && request.method === 'GET') {
@@ -468,6 +559,8 @@ const server = http.createServer(async (request, response) => {
 })
 
 server.listen(PORT, '127.0.0.1', () => {
+  log(`定时发布：http://127.0.0.1:${PORT}/video`)
+  startVideoScheduler(Number(flag('video-interval', process.env.TIKTOK_SHOP_VIDEO_INTERVAL || '30')))
   log(`控制台已启动：http://127.0.0.1:${PORT}/`)
   log(`授权回调：http://127.0.0.1:${PORT}/callback`)
   log(`Webhook ：http://127.0.0.1:${PORT}/webhook`)
