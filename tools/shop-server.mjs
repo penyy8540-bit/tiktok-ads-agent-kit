@@ -12,6 +12,7 @@
  *
  * 环境变量：TIKTOK_SHOP_APP_KEY / _APP_SECRET / _SERVICE_ID / _REDIRECT_URI / _DATA_DIR / _PROXY
  */
+import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,10 +31,32 @@ const POLL_SECONDS = Number(flag('poll', process.env.TIKTOK_SHOP_POLL_SECONDS ||
 const dataDir = process.env.TIKTOK_SHOP_DATA_DIR
   || path.join(process.env.USERPROFILE || process.env.HOME || '.', '.dsh', 'plugin-data', 'tiktok-shop')
 
+/** 凭证优先级：环境变量 > 数据目录下的 app.json（方便不设环境变量） */
+function loadAppConfig() {
+  const envConfig = {
+    appKey: process.env.TIKTOK_SHOP_APP_KEY || '',
+    appSecret: process.env.TIKTOK_SHOP_APP_SECRET || '',
+    serviceId: process.env.TIKTOK_SHOP_SERVICE_ID || '',
+  }
+  if (envConfig.appKey && envConfig.appSecret) return { ...envConfig, source: 'env' }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dataDir, 'app.json'), 'utf8'))
+    return {
+      appKey: parsed.app_key || parsed.appKey || '',
+      appSecret: parsed.app_secret || parsed.appSecret || '',
+      serviceId: parsed.service_id || parsed.serviceId || '',
+      source: 'app.json',
+    }
+  } catch {
+    return { appKey: '', appSecret: '', serviceId: '', source: 'none' }
+  }
+}
+
+const appConfig = loadAppConfig()
 const config = {
-  appKey: process.env.TIKTOK_SHOP_APP_KEY || '',
-  appSecret: process.env.TIKTOK_SHOP_APP_SECRET || '',
-  serviceId: process.env.TIKTOK_SHOP_SERVICE_ID || '',
+  appKey: appConfig.appKey,
+  appSecret: appConfig.appSecret,
+  serviceId: appConfig.serviceId,
   redirectUri: process.env.TIKTOK_SHOP_REDIRECT_URI || `http://127.0.0.1:${PORT}/callback`,
   proxySetting: process.env.TIKTOK_SHOP_PROXY || 'auto',
 }
@@ -297,7 +320,8 @@ server.listen(PORT, '127.0.0.1', () => {
   log(`控制台已启动：http://127.0.0.1:${PORT}/`)
   log(`授权回调：http://127.0.0.1:${PORT}/callback`)
   log(`Webhook ：http://127.0.0.1:${PORT}/webhook`)
-  if (!config.appKey || !config.appSecret) log('⚠ 未配置 TIKTOK_SHOP_APP_KEY / TIKTOK_SHOP_APP_SECRET，可先用「插入模拟数据」联调界面')
+  log(`凭证来源：${appConfig.source}${appConfig.source === 'app.json' ? '（' + path.join(dataDir, 'app.json') + '）' : ''}`)
+  if (!config.appKey || !config.appSecret) log('⚠ 未配置凭证：把 app_key / app_secret / service_id 写进数据目录的 app.json，或设置环境变量')
   if (POLL_SECONDS > 0) {
     setInterval(async () => {
       const shops = store.listShops()
