@@ -19,6 +19,8 @@ import { fileURLToPath } from 'node:url'
 import { openStore } from '../lib/shop-store.js'
 import { createShopService } from '../lib/shop-multi.js'
 import { pollShop } from '../lib/shop-cs.js'
+import { renderCsWorkbench } from '../lib/shop-cs-page.js'
+import { renderShopData } from '../lib/shop-data-page.js'
 
 const argv = process.argv.slice(2)
 const flag = (name, fallback = '') => {
@@ -118,7 +120,7 @@ async function dashboard() {
   const configured = status.configured
   return page('TikTok Shop 控制台', `
 <h1>TikTok Shop 控制台</h1>
-<div class="muted">数据目录：<span class="mono">${dataDir}</span></div>
+<div class="row" style="margin-bottom:10px"><a href="/">总览</a> <a href="/cs">客服工作台</a></div><div class="muted">数据目录：<span class="mono">${dataDir}</span></div>
 
 <div class="card">
   <h2>应用配置</h2>
@@ -204,6 +206,29 @@ const server = http.createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://127.0.0.1:${PORT}`)
   try {
     if (url.pathname === '/' && request.method === 'GET') return html(response, 200, await dashboard())
+
+    if (url.pathname === '/cs' && request.method === 'GET') {
+      const messages = store.listMessages({ limit: 40 })
+      return html(response, 200, renderCsWorkbench({ messages, demo: messages.length === 0 }))
+    }
+
+    if (url.pathname === '/data' && request.method === 'GET') {
+      const shop = store.listShops()[0]
+      const payload = { shop: shop || {}, products: [], statements: [], errors: [] }
+      if (shop) {
+        try {
+          const products = await service.request(shop, '/product/202309/products/search', { method: 'POST', query: { page_size: 20 }, body: {} })
+          payload.products = products?.data?.products || []
+        } catch (error) { payload.errors.push(`商品: ${error.message}`) }
+        try {
+          const statements = await service.request(shop, '/finance/202309/statements', { query: { page_size: 20, sort_field: 'statement_time', sort_order: 'DESC' } })
+          payload.statements = statements?.data?.statements || []
+        } catch (error) { payload.errors.push(`结算: ${error.message}`) }
+      } else {
+        payload.errors.push('还没有授权店铺')
+      }
+      return html(response, 200, renderShopData(payload))
+    }
 
     if (url.pathname === '/api/status') return json(response, 200, { ok: true, port: PORT, config: { ...service.status(), appSecret: undefined }, dataDir })
 
