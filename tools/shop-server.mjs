@@ -20,6 +20,8 @@ import { openStore } from '../lib/shop-store.js'
 import { createShopService } from '../lib/shop-multi.js'
 import { pollShop } from '../lib/shop-cs.js'
 import { renderCsWorkbench } from '../lib/shop-cs-page.js'
+import { matchKnowledge, listKnowledge } from '../lib/shop-knowledge.js'
+import { sendText, listMessages as listCsMessages } from '../lib/shop-cs.js'
 import { renderShopData } from '../lib/shop-data-page.js'
 
 const argv = process.argv.slice(2)
@@ -208,8 +210,9 @@ const server = http.createServer(async (request, response) => {
     if (url.pathname === '/' && request.method === 'GET') return html(response, 200, await dashboard())
 
     if (url.pathname === '/cs' && request.method === 'GET') {
-      const messages = store.listMessages({ limit: 40 })
-      return html(response, 200, renderCsWorkbench({ messages, demo: messages.length === 0 }))
+      const firstShop = store.listShops()[0] || {}
+      const conversations = store.listConversations({ limit: 50 })
+      return html(response, 200, renderCsWorkbench({ shop: firstShop, demo: conversations.length === 0 }))
     }
 
     if (url.pathname === '/data' && request.method === 'GET') {
@@ -228,6 +231,129 @@ const server = http.createServer(async (request, response) => {
         payload.errors.push('还没有授权店铺')
       }
       return html(response, 200, renderShopData(payload))
+    }
+
+    if (url.pathname === '/api/cs/conversations' && request.method === 'GET') {
+      return json(response, 200, { ok: true, conversations: store.listConversations({ limit: 50 }) })
+    }
+
+    if (url.pathname === '/api/cs/messages' && request.method === 'GET') {
+      const conversationId = String(url.searchParams.get('conversationId') || '')
+      return json(response, 200, { ok: true, messages: store.listMessages({ conversationId, limit: 200 }) })
+    }
+
+    if (url.pathname === '/api/cs/knowledge' && request.method === 'GET') {
+      return json(response, 200, { ok: true, knowledge: listKnowledge() })
+    }
+
+    if (url.pathname === '/api/cs/handoff' && request.method === 'POST') {
+      const payload = JSON.parse((await readBody(request)) || '{}')
+      const conversationId = String(payload.conversationId || '')
+      if (!conversationId) return json(response, 200, { ok: false, error: '缺少会话' })
+      const shop = store.listShops()[0] || {}
+      store.saveReply({ shopCipher: shop.shopCipher || '', conversationId, draft: '', finalText: '', mode: 'handoff', status: 'transferred' })
+      log(`会话 ${conversationId} 已转人工`)
+      return json(response, 200, { ok: true })
+    }
+
+    if (url.pathname === '/api/cs/draft' && request.method === 'POST') {
+      const payload = JSON.parse((await readBody(request)) || '{}')
+      const conversationId = String(payload.conversationId || '')
+      const messages = store.listMessages({ conversationId, limit: 20 })
+      const lastInbound = messages.find((message) => message.direction === 'in') || messages[0] || null
+      if (!lastInbound) return json(response, 200, { ok: false, error: '该会话没有可回复的消息' })
+      const match = matchKnowledge(lastInbound.content)
+      store.saveReply({
+        shopCipher: lastInbound.shopCipher,
+        conversationId,
+        triggerMessageId: lastInbound.messageId,
+        draft: match.answer,
+        confidence: match.confidence,
+        mode: 'draft',
+        status: 'draft',
+      })
+      return json(response, 200, { ok: true, draft: match.answer, confidence: match.confidence, intent: match.intent, hits: match.hits, lang: match.lang })
+    }
+
+    if (url.pathname === '/api/cs/send' && request.method === 'POST') {
+      const payload = JSON.parse((await readBody(request)) || '{}')
+      const conversationId = String(payload.conversationId || '')
+      const text = String(payload.text || '').trim()
+      if (!conversationId || !text) return json(response, 200, { ok: false, error: '缺少会话或内容' })
+      const shop = store.listShops()[0]
+      if (!shop) return json(response, 200, { ok: false, error: '还没有授权店铺' })
+      try {
+        await sendText(service, shop, conversationId, text)
+      } catch (error) {
+        // scope 未批时把 TikTok 的原始错误翻译成可读提示
+        const message = String(error.message || error)
+        const friendly = /customer_service|scope|105005|permission|BuyerUserId/i.test(message)
+          ? '发送接口需要 seller.customer_service 权限（当前未获批）。' + message.slice(0, 160)
+          : message
+        store.saveReply({ shopCipher: shop.shopCipher, conversationId, draft: text, finalText: text, confidence: Number(payload.confidence) || 0, mode: 'manual', status: 'failed' })
+        return json(response, 200, { ok: false, error: friendly })
+      }
+      // 成功后记一条本地消息（官方接口不会把我们的回复立刻写回列表）
+      store.saveMessage({
+        messageId: 'out-' + Date.now(),
+        shopCipher: shop.shopCipher,
+        conversationId,
+        direction: 'out',
+        type: 'text',
+        content: text,
+        sender: 'me',
+        createTime: Date.now(),
+      })
+      store.saveReply({ shopCipher: shop.shopCipher, conversationId, draft: text, finalText: text, confidence: Number(payload.confidence) || 0, mode: 'manual', status: 'sent' })
+      return json(response, 200, { ok: true })
+    }
+
+    if (url.pathname === '/api/cs/mock' && request.method === 'POST') {
+      const shop = store.listShops()[0] || { shopCipher: 'MOCK', sellerName: 'SUPERLEX UK' }
+      const now = Date.now()
+      const conversations = [
+        {
+          id: 'conv-demo-1',
+          buyer: 'buyer_uk_7781',
+          messages: [
+            ['in', 'Hi, my order 5771234567890 has not been shipped yet. Could you check?', 8],
+            ['in', 'It was supposed to arrive before Friday…', 6],
+          ],
+        },
+        {
+          id: 'conv-demo-2',
+          buyer: 'buyer_de_1105',
+          messages: [
+            ['in', 'Hallo, kann ich den Entsafter in der Spülmaschine reinigen?', 30],
+            ['in', 'Und wie lange dauert der Versand nach Berlin?', 26],
+          ],
+        },
+        {
+          id: 'conv-demo-3',
+          buyer: 'buyer_uk_3312',
+          messages: [
+            ['in', 'The steamer arrived damaged, the handle is cracked. Can I get a replacement?', 90],
+          ],
+        },
+      ]
+      let saved = 0
+      for (const conversation of conversations) {
+        for (const [direction, content, minutesAgo] of conversation.messages) {
+          const ok = store.saveMessage({
+            messageId: conversation.id + '-' + Buffer.from(content).toString('base64').slice(0, 12),
+            shopCipher: shop.shopCipher,
+            conversationId: conversation.id,
+            direction,
+            type: 'text',
+            content,
+            sender: conversation.buyer,
+            createTime: now - minutesAgo * 60_000,
+          })
+          if (ok) saved += 1
+        }
+      }
+      log(`生成演示会话：新增 ${saved} 条消息`)
+      return json(response, 200, { ok: true, saved })
     }
 
     if (url.pathname === '/api/status') return json(response, 200, { ok: true, port: PORT, config: { ...service.status(), appSecret: undefined }, dataDir })
