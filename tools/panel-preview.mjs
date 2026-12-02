@@ -67,6 +67,28 @@ if (!state.dashboardUrl) {
 }
 console.log(`面板：${state.dashboardUrl}`)
 
+// 订单后台同步：启动后延迟 8 秒跑一次近 30 天，之后每 30 分钟增量一次（本地 SQLite 供秒级聚合）
+setTimeout(async () => {
+  try {
+    if (typeof panel.syncOrders === 'function') {
+      const result = await panel.syncOrders({ days: 30 })
+      console.log('[order] 首次同步完成：' + result.synced + ' 单')
+    }
+  } catch (error) {
+    console.log('[order] 首次同步失败：' + error.message)
+  }
+}, 8000)
+setInterval(async () => {
+  try {
+    if (typeof panel.syncOrders === 'function') {
+      const result = await panel.syncOrders({ days: 30 })
+      console.log('[order] 定时同步：' + result.synced + ' 单')
+    }
+  } catch (error) {
+    console.log('[order] 定时同步失败：' + error.message)
+  }
+}, 30 * 60 * 1000)
+
 // 定时发布调度器：面板常驻时每 30 秒检查一次到点任务（TikTok 不支持预约，只能到点调用）
 setInterval(async () => {
   try {
