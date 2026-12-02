@@ -11,7 +11,13 @@ test('order status labels and groups', () => {
   assert.equal(orderStatusLabel(111), '待发货')
   assert.equal(orderStatusGroup(140), 'cancelled')
   assert.equal(orderStatusGroup(130), 'completed')
-  assert.equal(orderStatusGroup(111), 'active')
+  // 对齐 TikTok 后台订单页分组
+  assert.equal(orderStatusGroup(111), 'awaiting_shipment')
+  assert.equal(orderStatusGroup(112), 'awaiting_shipment')
+  assert.equal(orderStatusGroup(121), 'shipped')
+  assert.equal(orderStatusGroup(122), 'shipped')
+  assert.equal(orderStatusGroup(100), 'processing')
+  assert.equal(orderStatusGroup(105), 'processing')
 })
 
 test('classifyOrder detects sample / cancelled / affiliate / ad', () => {
