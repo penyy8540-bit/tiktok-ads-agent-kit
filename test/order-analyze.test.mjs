@@ -1,0 +1,81 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  orderStatusLabel, orderStatusGroup, classifyOrder, shouldInclude,
+  orderAmount, orderCurrency, convertAmount, DEFAULT_RATES, bucketOrders, summarizeOrders,
+} from '../lib/order-analyze.js'
+import { generateDemoOrders } from '../lib/order-demo.js'
+
+test('order status labels and groups', () => {
+  assert.equal(orderStatusLabel(140), '已取消')
+  assert.equal(orderStatusLabel(111), '待发货')
+  assert.equal(orderStatusGroup(140), 'cancelled')
+  assert.equal(orderStatusGroup(130), 'completed')
+  assert.equal(orderStatusGroup(111), 'active')
+})
+
+test('classifyOrder detects sample / cancelled / affiliate / ad', () => {
+  assert.deepEqual(classifyOrder({ order_status: 140, is_sample_order: true }), {
+    cancelled: true, sample: true, affiliate: false, ad: false, normal: false,
+  })
+  assert.equal(classifyOrder({ order_status: 130, is_affiliate_order: true }).affiliate, true)
+  assert.equal(classifyOrder({ order_status: 130, channel: 'ads' }).ad, true)
+  assert.equal(classifyOrder({ order_status: 130, commission_rate: 5 }).affiliate, true)
+  assert.equal(classifyOrder({ order_status: 130 }).normal, true)
+})
+
+test('shouldInclude respects exclusion toggles', () => {
+  const sample = { order_status: 130, is_sample_order: true }
+  const cancelled = { order_status: 140 }
+  const normal = { order_status: 130 }
+  const all = { normal: true, sample: true, cancelled: true, ad: true, affiliate: true }
+  assert.equal(shouldInclude(sample, all), true)
+  assert.equal(shouldInclude(sample, { ...all, sample: false }), false)
+  assert.equal(shouldInclude(cancelled, { ...all, cancelled: false }), false)
+  assert.equal(shouldInclude(normal, { ...all, normal: false }), false)
+  assert.equal(shouldInclude(normal, all), true)
+})
+
+test('currency conversion and amounts', () => {
+  assert.equal(orderAmount({ payment_info: { total_amount: 12.5 } }), 12.5)
+  assert.equal(orderCurrency({ payment_info: { currency: 'USD' } }), 'USD')
+  assert.ok(Math.abs(convertAmount(10, 'GBP', 'USD') - 12.7) < 0.01)
+  assert.equal(convertAmount(12.7, 'USD', 'GBP', DEFAULT_RATES) > 9.9, true)
+})
+
+test('bucketOrders groups by day/week/month', () => {
+  const orders = [
+    { create_time: 1701388800, payment_info: { total_amount: 10, currency: 'GBP' } }, // 2023-12-01
+    { create_time: 1701475200, payment_info: { total_amount: 20, currency: 'GBP' } }, // 2023-12-02
+    { create_time: 1701476200, payment_info: { total_amount: 5, currency: 'GBP' } },
+  ]
+  const days = bucketOrders(orders, 'day')
+  assert.equal(days.length, 2)
+  assert.equal(days[1].count, 2)
+  assert.equal(days[1].amount, 25)
+  const months = bucketOrders(orders, 'month')
+  assert.equal(months.length, 1)
+  assert.equal(months[0].key, '2023-12')
+})
+
+test('summarizeOrders aggregates counts and GMV', () => {
+  const orders = [
+    { order_status: 130, payment_info: { total_amount: 30, currency: 'GBP' } },
+    { order_status: 140, payment_info: { total_amount: 10, currency: 'GBP' } },
+  ]
+  const summary = summarizeOrders(orders, DEFAULT_RATES, 'GBP')
+  assert.equal(summary.count, 2)
+  assert.equal(summary.amount, 40)
+  assert.equal(summary.avg, 20)
+  assert.equal(summary.byStatus.cancelled, 1)
+})
+
+test('demo orders are deterministic and well-formed', () => {
+  const from = Date.UTC(2026, 10, 1)
+  const to = Date.UTC(2026, 11, 1)
+  const first = generateDemoOrders({ fromMs: from, toMs: to, count: 200 })
+  const second = generateDemoOrders({ fromMs: from, toMs: to, count: 200 })
+  assert.equal(first.length, 200)
+  assert.equal(first[0].order_id, second[0].order_id)
+  assert.ok(first.every((order) => order.order_status && order.payment_info?.total_amount > 0))
+})
