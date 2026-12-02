@@ -66,6 +66,18 @@ if (!state.dashboardUrl) {
   process.exit(1)
 }
 console.log(`面板：${state.dashboardUrl}`)
+
+// 定时发布调度器：面板常驻时每 30 秒检查一次到点任务（TikTok 不支持预约，只能到点调用）
+setInterval(async () => {
+  try {
+    if (typeof panel.runDueVideoTask === 'function') {
+      const task = await panel.runDueVideoTask()
+      if (task) console.log(`[video] 任务 #${task.id} -> ${task.status}`)
+    }
+  } catch (error) {
+    console.log(`[video] 调度异常：${error.message}`)
+  }
+}, 30_000)
 console.log(`规则：窗口 ${panel.getConfig().rules.windowDays} 天，消耗阈值 $${panel.getConfig().rules.spendThreshold}，ROI 目标 ${panel.getConfig().rules.roiTarget}`)
 if (!has('--no-scan')) {
   try {
