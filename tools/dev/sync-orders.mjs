@@ -36,7 +36,7 @@ for (let page = 0; page < 120; page += 1) {
       order_status: normalizeStatus(raw.status),
       create_time: raw.create_time,
       update_time: raw.update_time,
-      is_sample_order: Boolean(raw.is_sample_order || raw.is_refundable_sample),
+      is_sample_order: Boolean(raw.is_sample_order),
       buyer_uid: String(raw.user_id || raw.buyer_email || ''),
       payment_info: { currency: String(raw.payment?.currency || 'GBP'), total_amount: Number(raw.payment?.total_amount) || 0 },
       order_line_list: lineItems,

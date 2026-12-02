@@ -30,6 +30,21 @@ test('classifyOrder detects sample / cancelled / affiliate / ad', () => {
   assert.equal(classifyOrder({ order_status: 130 }).normal, true)
 })
 
+test('is_refundable_sample is NOT a sample order (real-data calibrated)', () => {
+  // 实测 600 单：is_refundable_sample 55 单命中，但都是金额 20+ 的普通订单；
+  // 真正的寄样是 is_sample_order / 金额 0（各 11 单，三者完全一致）
+  const normalWithRefundableFlag = { order_status: 122, is_refundable_sample: true, payment: { total_amount: 20.61 } }
+  assert.equal(classifyOrder(normalWithRefundableFlag).sample, false)
+  assert.equal(classifyOrder(normalWithRefundableFlag).normal, true)
+
+  const zeroAmountSample = { order_status: 130, payment: { total_amount: 0 } }
+  assert.equal(classifyOrder(zeroAmountSample).sample, true)
+
+  // 未付款订单金额为 0，但不算寄样
+  const unpaid = { order_status: 100, payment: { total_amount: 0 } }
+  assert.equal(classifyOrder(unpaid).sample, false)
+})
+
 test('shouldInclude respects exclusion toggles', () => {
   const sample = { order_status: 130, is_sample_order: true }
   const cancelled = { order_status: 140 }
