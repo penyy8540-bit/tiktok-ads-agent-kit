@@ -36,6 +36,18 @@ test('shouldInclude respects exclusion toggles', () => {
   assert.equal(shouldInclude(normal, all), true)
 })
 
+test('union semantics: dual-type order stays visible if any tag still checked', () => {
+  const both = { order_status: 130, is_affiliate_order: true, is_ads_order: true }
+  const all = { normal: true, sample: true, cancelled: true, ad: true, affiliate: true }
+  assert.equal(shouldInclude(both, all), true)
+  // 取消勾「广告」，但「达人」还勾着 → 仍显示（用户诉求）
+  assert.equal(shouldInclude(both, { ...all, ad: false }), true)
+  // 取消勾「达人」，但「广告」还勾着 → 仍显示
+  assert.equal(shouldInclude(both, { ...all, affiliate: false }), true)
+  // 两个都取消 → 隐藏
+  assert.equal(shouldInclude(both, { ...all, ad: false, affiliate: false }), false)
+})
+
 test('currency conversion and amounts', () => {
   assert.equal(orderAmount({ payment_info: { total_amount: 12.5 } }), 12.5)
   assert.equal(orderCurrency({ payment_info: { currency: 'USD' } }), 'USD')
