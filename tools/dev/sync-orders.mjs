@@ -30,7 +30,7 @@ for (let page = 0; page < 120; page += 1) {
   const batch = response?.data?.orders || []
   total = Number(response?.data?.total_count) || total
   for (const raw of batch) {
-    const lineItems = (raw.line_items || []).map((li) => ({ order_line_id: String(li.id || ''), product_name: li.product_name || '', seller_sku: li.seller_sku || '', sale_price: Number(li.sale_price) || 0 }))
+    const lineItems = (raw.line_items || []).map((li) => ({ order_line_id: String(li.id || ''), product_name: li.product_name || '', seller_sku: li.seller_sku || '', sale_price: Number(li.sale_price) || 0, sku_image: li.sku_image || '', image: li.sku_image || '' }))
     const normalized = {
       order_id: String(raw.id || ''),
       order_status: normalizeStatus(raw.status),
@@ -39,6 +39,7 @@ for (let page = 0; page < 120; page += 1) {
       is_sample_order: Boolean(raw.is_sample_order),
       buyer_uid: String(raw.user_id || raw.buyer_email || ''),
       payment_info: { currency: String(raw.payment?.currency || 'GBP'), total_amount: Number(raw.payment?.total_amount) || 0 },
+      payment_info_raw: raw.payment || null,
       order_line_list: lineItems,
       cancel_time: raw.cancel_time,
       cancellation_initiator: raw.cancellation_initiator,
@@ -61,7 +62,10 @@ for (let page = 0; page < 120; page += 1) {
       product_name: lineItems[0]?.product_name || '',
       seller_sku: lineItems[0]?.seller_sku || '',
       buyer: normalized.buyer_uid,
+      payment: normalized.payment_info_raw || null,
+      image: lineItems[0]?.sku_image || lineItems[0]?.image || '',
     })
+    store.saveOrderLines(normalized.order_id, lineItems, normalized.create_time)
     synced += 1
   }
   pageToken = response?.data?.next_page_token || ''
