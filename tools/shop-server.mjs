@@ -400,7 +400,7 @@ const server = http.createServer(async (request, response) => {
     }
 
     if (url.pathname === '/api/cs/mock' && request.method === 'POST') {
-      const shop = store.listShops()[0] || { shopCipher: 'MOCK', sellerName: 'SUPERLEX UK' }
+      const shop = store.listShops()[0] || { shopCipher: 'MOCK', sellerName: 'Demo Store' }
       const now = Date.now()
       const conversations = [
         {
@@ -514,8 +514,8 @@ const server = http.createServer(async (request, response) => {
     if (url.pathname === '/mock/seed' && request.method === 'POST') {
       const shop = store.upsertShop({
         shopCipher: 'MOCK_SHOP_CIPHER_0001',
-        shopId: '7494178074073728795',
-        sellerName: 'SUPERLEX UK（模拟）',
+        shopId: '7000000000000000001',
+        sellerName: 'Demo Store（模拟）',
         region: 'GB',
         accessToken: 'mock-token',
         accessExpireAt: Date.now() + 3600_000,

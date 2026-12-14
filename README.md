@@ -1,6 +1,6 @@
 # TikTok Ads Agent Kit · dsh-plugin-tiktok-ads
 
-> 一套给 **AI** 用的 TikTok 广告数据工具：OAuth 授权 → 官方 Ads MCP 直连 → 广告组/素材/SKU 报表 → 实时盯盘面板 → Excel 导出。
+> 一个本地的 TikTok 运营控制台：**广告 API** + **店铺 API** 一个入口认证，出单/利润/售后/素材/客服全在一起。
 >
 > 三种接入方式：**DSH 插件**、**命令行 CLI**、**stdio MCP Server**。零运行时依赖，只要 Node.js ≥ 22。
 
@@ -32,6 +32,43 @@
 前提：本机代理要开着（默认读 Windows 系统代理，通常是 `127.0.0.1:7890`）。代理没开时面板照样能打开，
 会继续显示上次缓存的数据并标注「拉取失败」——把代理打开后点「刷新」即可恢复。
 
+## 给同事的安装步骤（5 分钟）
+
+需要 **Node.js ≥ 22**（[下载](https://nodejs.org/)）。不需要数据库、不需要 Docker。
+
+```bash
+git clone https://github.com/penyy8540-bit/tiktok-ads-agent-kit.git
+cd tiktok-ads-agent-kit
+npm run panel
+```
+
+然后浏览器打开 **http://127.0.0.1:8795/** → 左侧「认证中心」把两个 API 都授权一次即可。
+
+> Windows 用户也可以直接双击 `tools/open-panel.cmd`，不用敲命令。
+
+### 认证中心：一个入口管两个 API
+
+| 卡片 | 授权方式 | 拿到什么数据 |
+|---|---|---|
+| **广告 API** | 点「去授权」→ TikTok for Business 登录 → 同意 | 广告组、素材、消耗、GMV Max、盯盘 |
+| **店铺 API** | 填 app_key / app_secret →「保存应用」→「生成授权链接」→ 商家点同意 | 订单、售后、商品、结算、客服 |
+
+店铺 API 的 app_key / app_secret 来自 [TikTok Shop Partner Center](https://partner.tiktokshop.com/)；
+回调地址需要在那里登记为 `http://127.0.0.1:8787/callback`（面板会自动起一个本地监听接回调，授权完自动存令牌）。
+
+### 数据存在哪
+
+全部在本机 `%USERPROFILE%\.dsh\plugin-data\` 下（macOS/Linux 是 `~/.dsh/plugin-data/`）：
+
+| 目录 | 内容 |
+|---|---|
+| `tiktok-ads/auth.json` | 广告 API 令牌（OAuth refresh token） |
+| `tiktok-ads/profit.db` | 从日报表导入的 SKU 级利润数据 |
+| `tiktok-shop/app.json` | 店铺应用 app_key / app_secret |
+| `tiktok-shop/shop.db` | 订单、售后、商品、客服消息 |
+
+**不会上传到任何服务器**，面板只监听 `127.0.0.1`。换电脑时把这些文件拷过去即可继续用。
+
 ## 商品信息导入（想要 SKU 就靠它）
 
 TikTok 广告接口只给商品 ID（SPU），**SKU 编码和商品名只在卖家中心里**。所以第一次用建议先做这一步，
@@ -56,6 +93,10 @@ TikTok 广告接口只给商品 ID（SPU），**SKU 编码和商品名只在卖�
 | **广告组下钻（SKU + 素材）** | 只知道某个组烧钱，不知道是哪个 SKU、哪条素材在花；素材超 1000 条时后台翻页翻不动 | 广告组列表点任意一行 → 左边 SKU 汇总（消耗/占比/订单/ROI），右边素材表（状态/作品 ID/达人/SKU/CTR），可排序、按状态筛选、搜作品 ID |
 | **数据导出** | 每天手工从后台导 Excel、格式还不统一 | 选日期区间 → 一次生成每天一个 xlsx（商品明细 / 素材明细 / SKU 销量 / 说明），网页直接下载 |
 | **商品信息导入** | 广告接口只有商品 ID（SPU），看不到 SKU 编码和商品名 | 导入卖家中心导出的商品表，SKU 列/商品×广告合并立刻有数据（见上一节） |
+| **实时出单** | 想知道今天卖了多少、比昨天同时段好还是差、哪单在跑 | 今日 GMV/订单/广告消耗三卡 + 分时走势 + 最新出单流水（可切历史日期），悬浮看单笔金额拆分 |
+| **利润看板** | 只看 GMV 不知道赚没赚钱；成本散在 Excel 里 | 导入公司日报表 → SKU×天完整 P&L：毛利、毛利率、CIF/尾程/仓储/佣金结构、广告 ROI、风险 SKU |
+| **售后管理** | 退货退款要一单一单点进去看 | 售后台账（状态/原因/退款/物流/客户备注），一键复制整单信息，支持导入卖家中心导出表补全备注 |
+| **素材监控** | 不知道哪条视频在涨、涨多少 | 贴链接或按达人主页批量导入 → 卡片网格 + 24h 增量曲线 + 弹窗播放/评论翻译/分组管理 |
 
 ---
 
@@ -278,3 +319,13 @@ Exposed MCP tools: `tiktok_status`, `tiktok_login`, `tiktok_accounts`, `tiktok_r
 MIT © see [LICENSE](LICENSE)
 
 > 本项目与 TikTok / 字节跳动无隶属关系，仅通过官方 TikTok for Business API 访问你自己有权限的广告账户。
+
+---
+
+## 版本
+
+当前 v0.41.0。完整变更见 [Releases](https://github.com/penyy8540-bit/tiktok-ads-agent-kit/releases)。
+
+## 许可
+
+内部使用工具，未附开源许可。使用前请确认所在团队的政策。

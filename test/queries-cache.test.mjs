@@ -12,10 +12,10 @@ function countingCore() {
     async callTool(name, params) {
       calls.push({ name, params })
       if (name === 'auth_advertiser_get') {
-        return { data: { list: [{ advertiser_id: 'adv-1', advertiser_name: 'SUPERLEX UK' }] } }
+        return { data: { list: [{ advertiser_id: 'adv-1', advertiser_name: 'Demo Advertiser' }] } }
       }
       if (name === 'gmv_max_store_list_get') {
-        return { data: { store_list: [{ store_id: 'store-1', store_name: 'SUPERLEX UK', is_gmv_max_available: true }] } }
+        return { data: { store_list: [{ store_id: 'store-1', store_name: 'Demo Store', is_gmv_max_available: true }] } }
       }
       if (name === 'gmv_max_report_get') {
         const dims = params.dimensions || []

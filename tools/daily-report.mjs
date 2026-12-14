@@ -8,7 +8,7 @@
  *   node tools/daily-report.mjs                 # yesterday, all accounts
  *   node tools/daily-report.mjs --days 7        # last 7 days (incl. daily detail)
  *   node tools/daily-report.mjs --date 2026-10-26 --out "D:\reports"
- *   node tools/daily-report.mjs --accounts 7663409215079202836,7663412553150070804
+ *   node tools/daily-report.mjs --accounts 1111111111111111111,2222222222222222222
  *   node tools/daily-report.mjs --no-xlsx       # CSV/JSON only
  *
  * Exit codes: 0 ok, 1 fatal (auth/network), 2 partial (some account failed).

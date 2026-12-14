@@ -15,14 +15,14 @@ test('store persists shops and deduplicates messages by message_id', () => {
   const store = openStore(dir)
   store.upsertShop({
     shopCipher: 'CIPHER-A',
-    shopId: '7494178074073728795',
-    sellerName: 'SUPERLEX UK',
+    shopId: '7000000000000000001',
+    sellerName: 'Demo Store',
     accessToken: 'token-a',
     accessExpireAt: Date.now() + 3600_000,
     refreshToken: 'refresh-a',
   })
   assert.equal(store.listShops().length, 1)
-  assert.equal(store.getShop('CIPHER-A').sellerName, 'SUPERLEX UK')
+  assert.equal(store.getShop('CIPHER-A').sellerName, 'Demo Store')
 
   const message = {
     messageId: 'm-1',
@@ -38,11 +38,11 @@ test('store persists shops and deduplicates messages by message_id', () => {
   assert.equal(store.countMessages(), 1)
 
   // 更新店铺（重新授权）不应产生重复行
-  store.upsertShop({ shopCipher: 'CIPHER-A', sellerName: 'SUPERLEX UK (renamed)', accessToken: 'token-b' })
+  store.upsertShop({ shopCipher: 'CIPHER-A', sellerName: 'Demo Store (renamed)', accessToken: 'token-b' })
   assert.equal(store.listShops().length, 1)
-  assert.equal(store.getShop('CIPHER-A').sellerName, 'SUPERLEX UK (renamed)')
+  assert.equal(store.getShop('CIPHER-A').sellerName, 'Demo Store (renamed)')
 
-  store.logWebhook({ eventType: 'NEW_MESSAGE', shopId: '7494178074073728795', verified: true, payload: '{"a":1}' })
+  store.logWebhook({ eventType: 'NEW_MESSAGE', shopId: '7000000000000000001', verified: true, payload: '{"a":1}' })
   assert.equal(store.listWebhookLogs(5).length, 1)
   store.close()
 })

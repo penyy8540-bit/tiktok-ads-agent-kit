@@ -73,7 +73,7 @@ https://your-site.com/shop/callback?code=ROW_xxxxxxxxxxxxx&shop_region=GB&state=
 
 ```bash
 node tools/ads-cli.mjs shop token --code ROW_xxxxxxxxxxxxx
-# {"ok":true,"sellerName":"SUPERLEX UK","shopId":"...","shopCipherSaved":true,...}
+# {"ok":true,"sellerName":"Demo Store","shopId":"...","shopCipherSaved":true,...}
 ```
 
 令牌保存在 `~/.dsh/plugin-data/tiktok-ads/shop-auth.json`（0600），访问令牌约 4 小时，过期自动用 refresh token 续期。
