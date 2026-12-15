@@ -30,6 +30,16 @@ AD_PATTERNS = [
 AFFILIATE_TEXT_PATTERNS = [
     r"联盟达人", r"达人类型", r"订单来源", r"渠道", r"来源",
 ]
+# 达人昵称 / 账号（导出表里通常叫「联盟达人」「达人昵称」「Creator」）
+CREATOR_PATTERNS = [
+    r"达人昵称", r"达人名称", r"达人账号", r"达人\s*id", r"联盟达人", r"达人(?!佣金)",
+    r"creator", r"affiliate\s*name", r"username",
+]
+# 成交内容来源（视频 / 直播）
+CONTENT_PATTERNS = [
+    r"内容类型", r"内容来源", r"成交内容", r"内容形式", r"交易来源", r"订单来源",
+    r"来源", r"渠道", r"content\s*type", r"source", r"视频/直播", r"直播/视频",
+]
 
 def norm(value):
     return re.sub(r"\s+", "", str(value or "")).lower()
@@ -100,6 +110,8 @@ def main():
     affiliate_cols = []
     ad_cols = []
     affiliate_text_cols = []
+    creator_cols = []
+    content_cols = []
     for index, cell in enumerate(header):
         if order_col < 0 and match_any(cell, ORDER_ID_PATTERNS):
             order_col = index
@@ -110,6 +122,10 @@ def main():
             ad_cols.append(index)
         if match_any(cell, AFFILIATE_TEXT_PATTERNS):
             affiliate_text_cols.append(index)
+        if match_any(cell, CREATOR_PATTERNS):
+            creator_cols.append(index)
+        if match_any(cell, CONTENT_PATTERNS):
+            content_cols.append(index)
 
     if order_col < 0:
         print(json.dumps({"ok": False, "error": "没找到订单ID列", "header": header}))
@@ -137,11 +153,45 @@ def main():
             if index < len(row) and str(row[index]).strip():
                 affiliate_text = str(row[index]).strip()
                 break
+        # 达人昵称：取第一个非空、且不是纯数字/否定词的值
+        creator = ""
+        for index in creator_cols:
+            if index >= len(row):
+                continue
+            value = str(row[index] or "").strip()
+            if not value or value in ("-", "--", "无", "否", "N/A", "n/a"):
+                continue
+            if re.fullmatch(r"[\d.,]+", value):  # 纯数字（达人ID 不是名字）跳过
+                continue
+            creator = value
+            break
+        # 内容来源：值里出现 直播 / 视频 就判定
+        content_type = ""
+        for index in content_cols:
+            if index >= len(row):
+                continue
+            value = str(row[index] or "").strip().lower()
+            if not value:
+                continue
+            if "直播" in value or "live" in value:
+                content_type = "live"
+                break
+            if "视频" in value or "video" in value:
+                content_type = "video"
+                break
+        if not content_type:
+            row_text = " ".join(str(cell or "") for cell in row).lower()
+            if "直播" in row_text or "live" in row_text:
+                content_type = "live"
+            elif "视频" in row_text or "video" in row_text:
+                content_type = "video"
         parsed.append({
             "orderId": digits,
             "affiliateCommission": affiliate_commission,
             "adFee": ad_fee,
             "affiliateText": affiliate_text,
+            "creator": creator,
+            "contentType": content_type,
         })
 
     columns = {
@@ -150,6 +200,8 @@ def main():
         "affiliate": [header[i] for i in affiliate_cols if i < len(header)],
         "ad": [header[i] for i in ad_cols if i < len(header)],
         "affiliateText": [header[i] for i in affiliate_text_cols if i < len(header)],
+        "creator": [header[i] for i in creator_cols if i < len(header)],
+        "contentType": [header[i] for i in content_cols if i < len(header)],
     }
     print(json.dumps({
         "ok": True,
