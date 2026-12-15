@@ -33,7 +33,8 @@ AFFILIATE_TEXT_PATTERNS = [
 # 达人昵称 / 账号（导出表里通常叫「联盟达人」「达人昵称」「Creator」）
 CREATOR_PATTERNS = [
     r"达人昵称", r"达人名称", r"达人账号", r"达人\s*id", r"联盟达人", r"达人(?!佣金)",
-    r"creator", r"affiliate\s*name", r"username",
+    r"佣金收款人", r"收款人", r"带货达人", r"带货账号",
+    r"creator", r"affiliate\s*name", r"username", r"nickname",
 ]
 # 成交内容来源（视频 / 直播）
 CONTENT_PATTERNS = [
@@ -116,7 +117,8 @@ def main():
         if order_col < 0 and match_any(cell, ORDER_ID_PATTERNS):
             order_col = index
             continue
-        if match_any(cell, AFFILIATE_PATTERNS):
+        # 「佣金收款人」是名字不是金额：虽然含“佣金”二字，必须排除，否则会当金额列
+        if match_any(cell, AFFILIATE_PATTERNS) and not match_any(cell, CREATOR_PATTERNS):
             affiliate_cols.append(index)
         if match_any(cell, AD_PATTERNS):
             ad_cols.append(index)
