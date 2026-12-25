@@ -192,7 +192,7 @@ async function handle(message) {
     ok(id, {
       protocolVersion: requested || PROTOCOL_VERSION,
       capabilities: { tools: {} },
-      serverInfo: { name: 'tiktok-ads', version: '0.45.0' },
+      serverInfo: { name: 'tiktok-ads', version: '0.46.0' },
     })
     return
   }

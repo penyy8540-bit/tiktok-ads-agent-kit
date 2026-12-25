@@ -47,6 +47,7 @@ const panel = createPanel({
     const login = await core.beginLogin({ wait: false, openBrowser: true })
     return { url: login.url }
   },
+  disconnect: async () => core.disconnect(),
   getStatus: async () => {
     const health = await core.probeProxy()
     const status = core.status()
